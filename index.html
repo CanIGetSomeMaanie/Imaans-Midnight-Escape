@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Imaan's Moonlit Mushroom Village</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#171323;color:#f8e9ff;font-family:Georgia,serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;overflow:hidden}
+header{width:100%;text-align:center;padding:10px 8px 8px;background:#21182f;border-bottom:1px solid #75548d}
+h1{font-size:clamp(17px,4vw,25px);font-weight:normal;letter-spacing:1px;color:#f6d8ff;text-shadow:0 0 12px #d77dff}
+header p{font:11px Arial,sans-serif;color:#c9afd9;margin-top:4px}
+#frame{position:relative;width:min(100vw,1100px);margin:8px auto 4px}
+canvas{display:block;width:100%;height:auto;aspect-ratio:16/10;border:2px solid #74558b;border-radius:10px;background:#33244c;box-shadow:0 0 24px #a34bd455;touch-action:none}
+#hud{position:absolute;left:10px;top:10px;display:flex;gap:7px;flex-wrap:wrap;pointer-events:none}
+.pill{background:#241a36dd;border:1px solid #c18acb;border-radius:18px;padding:7px 11px;font:12px Arial,sans-serif;color:#ffe8c7;box-shadow:0 2px 8px #120d1c88}
+#hint{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);background:#21182fe8;border:1px solid #b88bc2;border-radius:18px;padding:8px 13px;font:12px Arial,sans-serif;color:#ffe8d1;text-align:center;width:max-content;max-width:92%;pointer-events:none}
+#controls{width:min(100vw,1100px);display:flex;justify-content:space-between;align-items:center;padding:5px 16px 12px;touch-action:none}
+.pad{display:grid;grid-template-columns:44px 44px 44px;grid-template-rows:39px 39px;gap:4px}
+button{border:1px solid #c99ad2;background:#49345f;color:#fff1ff;border-radius:12px;font-size:19px;touch-action:none;user-select:none}
+button:active{background:#9162a4}
+.up{grid-column:2}.left{grid-column:1;grid-row:2}.down{grid-column:2;grid-row:2}.right{grid-column:3;grid-row:2}
+#interact{width:78px;height:58px;border-radius:50%;font:11px Arial,sans-serif;background:#754d82}
+@media(min-width:800px){#controls{opacity:.65}}
+@media(max-width:500px){#controls{padding-left:10px;padding-right:10px}.pad{grid-template-columns:40px 40px 40px;grid-template-rows:36px 36px}}
+</style>
+</head>
+<body>
+<header>
+<h1>Imaan's Moonlit Mushroom Village</h1>
+<p>A little world of lantern light, secret paths and curious creatures</p>
+</header>
+<div id="frame">
+<canvas id="game" width="960" height="600"></canvas>
+<div id="hud">
+ <div class="pill">IM AAN'S JOURNEY</div>
+ <div class="pill">Moon mushrooms: <span id="score">0</span></div>
+</div>
+<div id="hint">Welcome to the village, Imaan. Follow the lanterns...</div>
+</div>
+<div id="controls">
+ <div class="pad">
+  <button class="up" data-key="ArrowUp">▲</button>
+  <button class="left" data-key="ArrowLeft">◀</button>
+  <button class="down" data-key="ArrowDown">▼</button>
+  <button class="right" data-key="ArrowRight">▶</button>
+ </div>
+ <button id="interact">INTERACT</button>
+</div>
+<script>
+(() => {
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const W=960,H=600,world={w:1900,h:1450};
+const cam={x:0,y:0};
+const player={x:530,y:560,speed:2.8,dir:'down',moving:false,walk:0};
+const keys={};let score=0,toastTimer=0;
+const hint=document.getElementById('hint');
+const flowers=[],stones=[],trees=[],lanterns=[],mushrooms=[],critters=[];
+const rand=(a,b)=>a+Math.random()*(b-a);
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+// Scatter small details, leaving the central village paths relatively clear.
+for(let i=0;i<420;i++) flowers.push({x:rand(25,world.w-25),y:rand(25,world.h-25),r:rand(1.5,3.5),c:pick(['#f6a6d8','#ffd28d','#b9a6ff','#f8d8ef','#a7c6ef'])});
+for(let i=0;i<170;i++) stones.push({x:rand(15,world.w-15),y:rand(15,world.h-15),r:rand(1,3),a:rand(.08,.25)});
+for(let i=0;i<95;i++){let x=rand(35,world.w-35),y=rand(35,world.h-35);if(Math.hypot(x-530,y-560)>170)trees.push({x,y,s:rand(.75,1.25),tone:pick(['#34294e','#403052','#49365b','#514064'])});}
+for(const p of [[405,430],[700,410],[810,620],[270,760],[1000,780],[1300,1040],[1540,430],[1650,1160]])lanterns.push({x:p[0],y:p[1],phase:rand(0,6)});
+for(let i=0;i<35;i++)mushrooms.push({x:rand(120,world.w-120),y:rand(130,world.h-130),got:false,phase:rand(0,6)});
+for(let i=0;i<11;i++)critters.push({x:rand(1050,1750),y:rand(250,1250),d:rand(0,6.28),speed:rand(.25,.55),phase:rand(0,6)});
+
+function ellipse(x,y,rx,ry,color){ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill()}
+function glow(x,y,r,color,alpha=.35){ctx.save();ctx.globalAlpha=alpha;const g=ctx.createRadialGradient(x,y,1,x,y,r);g.addColorStop(0,color);g.addColorStop(1,'transparent');ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.restore()}
+function pathStroke(points,width,color){ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)ctx.lineTo(points[i][0],points[i][1]);ctx.lineWidth=width;ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=color;ctx.stroke()}
+function drawGround(){
+ ctx.fillStyle='#392b50';ctx.fillRect(0,0,world.w,world.h);
+ // softly mottled night grass
+ for(let x=0;x<world.w;x+=75)for(let y=0;y<world.h;y+=75){
+  const v=Math.sin(x*.017+y*.023)*.5+.5;
+  ellipse(x+24,y+30,34,25,v>.5?'#403054':'#36294b');
+ }
+ // scattered tiny glints
+ stones.forEach(s=>{ctx.globalAlpha=s.a;ellipse(s.x,s.y,s.r*1.7,s.r,'#d6b5dc');});ctx.globalAlpha=1;
+ // winding cobblestone lane
+ ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.beginPath();ctx.moveTo(520,580);ctx.bezierCurveTo(470,700,610,790,750,840);ctx.bezierCurveTo(910,900,1040,840,1170,950);ctx.bezierCurveTo(1330,1080,1450,1170,1570,1370);
+ ctx.lineWidth=150;ctx.strokeStyle='#554365';ctx.stroke();
+ ctx.beginPath();ctx.moveTo(520,580);ctx.bezierCurveTo(470,700,610,790,750,840);ctx.bezierCurveTo(910,900,1040,840,1170,950);ctx.bezierCurveTo(1330,1080,1450,1170,1570,1370);
+ ctx.lineWidth=132;ctx.strokeStyle='#796181';ctx.stroke();
+ ctx.restore();
+ // irregular cobbles along the lane
+ for(let i=0;i<95;i++){
+  let t=i/94,x,y;
+  if(t<.38){let q=t/.38;x=520-50*Math.sin(q*Math.PI)+230*q;y=580+260*q;}
+  else if(t<.72){let q=(t-.38)/.34;x=750+420*q;y=840+30*Math.sin(q*Math.PI);}
+  else{let q=(t-.72)/.28;x=1170+400*q;y=950+420*q;}
+  const ox=Math.sin(i*8.7)*42,oy=Math.cos(i*5.2)*36;
+  ellipse(x+ox,y+oy,rand(18,28),rand(12,18),pick(['#9a7b9a','#8c7190','#a287a1','#705b83']));
+  ellipse(x+ox-5,y+oy-4,8,3,'#b59bb0');
+ }
+ // small stepping stones around the village
+ for(let i=0;i<9;i++){ellipse(475+i*12,515+i*20,25,17,'#8d7593');}
+}
+function drawFlowers(){
+ flowers.forEach(f=>{
+  ellipse(f.x,f.y+3,2,4,'#30434b');
+  for(let a=0;a<5;a++){let ang=a*Math.PI*2/5;ellipse(f.x+Math.cos(ang)*f.r*1.5,f.y+Math.sin(ang)*f.r*1.5,f.r,f.r,f.c);}
+  ellipse(f.x,f.y,1.8,1.8,'#ffe3a0');
+ });
+}
+function drawBush(x,y,s=1){
+ ctx.save();ctx.translate(x,y);ctx.scale(s,s);
+ ellipse(0,9,44,17,'#29243f');
+ for(const p of [[-25,-2,23],[-5,-14,28],[20,-5,25],[35,2,18]])ellipse(p[0],p[1],p[2],p[2]*.78,'#514064');
+ for(let i=0;i<8;i++){let x=rand(-35,35),y=rand(-24,5);ellipse(x,y,2.5,2.5,pick(['#f4a6d2','#ffce91','#b9a6ef']));}
+ ctx.restore();
+}
+function drawTree(t){
+ ctx.save();ctx.translate(t.x,t.y);ctx.scale(t.s,t.s);
+ ellipse(3,15,35,13,'#211c35');
+ ctx.fillStyle='#5a405e';ctx.fillRect(-8,-22,16,39);
+ ellipse(-15,-31,29,29,t.tone);ellipse(14,-35,31,31,t.tone);ellipse(0,-57,31,32,t.tone);
+ ellipse(-10,-62,13,12,'#695078');ellipse(17,-43,10,9,'#70527c');
+ // tiny blossom specks
+ for(let i=0;i<5;i++)ellipse(rand(-25,25),rand(-65,-18),2,2,pick(['#e99acb','#f7c88f','#bda5ec']));
+ ctx.restore();
+}
+function drawMushroomHouse(x,y,s=1,cap='#a94db8',awning=false){
+ ctx.save();ctx.translate(x,y);ctx.scale(s,s);
+ ellipse(0,10,82,19,'#241d38');
+ // house base
+ ctx.fillStyle='#d9b6b0';ctx.beginPath();ctx.roundRect(-53,-78,106,90,22);ctx.fill();
+ // warm lower glow
+ glow(0,-25,65,'#ffb76e',.17);
+ // door
+ ctx.fillStyle='#5b3c56';ctx.beginPath();ctx.roundRect(-16,-43,32,55,[15,15,2,2]);ctx.fill();
+ ctx.strokeStyle='#b88b86';ctx.lineWidth=3;ctx.stroke();
+ // windows
+ for(const wx of [-36,36]){ctx.fillStyle='#ffe1a0';ctx.beginPath();ctx.roundRect(wx-10,-57,20,25,9);ctx.fill();ctx.strokeStyle='#8b5c72';ctx.lineWidth=3;ctx.stroke();pathStroke([[wx,-55],[wx,-34]],2,'#9a6476');pathStroke([[wx-8,-45],[wx+8,-45]],2,'#9a6476');}
+ // cap
+ ctx.fillStyle=cap;ctx.beginPath();ctx.ellipse(0,-83,91,54,0,Math.PI,Math.PI*2);ctx.fill();ctx.fillRect(-91,-84,182,13);
+ ctx.fillStyle='#e8b7ef';for(const p of [[-48,-103,9],[0,-119,12],[47,-103,8],[20,-85,7],[-19,-85,6]])ellipse(p[0],p[1],p[2],p[2]*.65,'#e8b7ef');
+ // little chimney
+ ctx.fillStyle='#9a6c8c';ctx.fillRect(45,-129,13,28);
+ if(awning){ctx.fillStyle='#f5d5d2';ctx.fillRect(-92,-54,184,13);for(let i=0;i<6;i++){ctx.fillStyle=i%2?'#f5d5d2':'#c86d91';ctx.beginPath();ctx.moveTo(-92+i*30,-54);ctx.lineTo(-62+i*30,-54);ctx.lineTo(-62+i*30,-36);ctx.quadraticCurveTo(-77+i*30,-28,-92+i*30,-36);ctx.fill();}}
+ ctx.restore();
+}
+function drawLantern(l,time){
+ const flicker=1+Math.sin(time/180+l.phase)*.07;
+ glow(l.x,l.y-27,58,'#ffc47b',.34);
+ // post
+ ctx.fillStyle='#49334f';ctx.fillRect(l.x-4,l.y-25,8,55);ellipse(l.x,l.y+30,13,4,'#30233d');
+ // lantern frame
+ ctx.fillStyle='#69475c';ctx.fillRect(l.x-14,l.y-57,28,34);
+ ctx.fillStyle='#ffd58f';ctx.fillRect(l.x-9,l.y-52,18,23);
+ ctx.strokeStyle='#9b6b75';ctx.lineWidth=3;ctx.strokeRect(l.x-14,l.y-57,28,34);
+ ctx.fillStyle='#76516b';ctx.beginPath();ctx.moveTo(l.x-17,l.y-57);ctx.lineTo(l.x,l.y-69);ctx.lineTo(l.x+17,l.y-57);ctx.fill();
+ glow(l.x,l.y-42,22,'#ffd17e',.4*flicker);
+}
+function drawBridge(){
+ // stream beneath bridge
+ ctx.fillStyle='#273f61';ctx.beginPath();ctx.moveTo(0,1040);ctx.bezierCurveTo(160,990,250,1100,410,1060);ctx.bezierCurveTo(510,1035,580,1115,660,1150);ctx.lineTo(660,1450);ctx.lineTo(0,1450);ctx.closePath();ctx.fill();
+ for(let i=0;i<30;i++){let x=rand(0,630),y=rand(1080,1400);ellipse(x,y,rand(8,22),2,'#76c4e9');}
+ // arched wooden bridge
+ ctx.fillStyle='#39263f';ctx.beginPath();ctx.moveTo(90,1070);ctx.quadraticCurveTo(300,920,510,1070);ctx.lineTo(500,1120);ctx.quadraticCurveTo(300,1000,100,1120);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#9b6c77';ctx.beginPath();ctx.moveTo(85,1055);ctx.quadraticCurveTo(300,900,515,1055);ctx.lineTo(500,1090);ctx.quadraticCurveTo(300,965,100,1090);ctx.closePath();ctx.fill();
+ for(let i=0;i<11;i++){let x=110+i*38;let y=1048-Math.sin(i/10*Math.PI)*75;pathStroke([[x,y],[x+22,y+7]],3,'#c08a8a');}
+ pathStroke([[95,1048],[105,1008],[160,980],[220,963],[300,958],[380,970],[450,995],[505,1048]],7,'#69445e');
+}
+function drawPond(){
+ // little glowing pool at bottom left of village view
+ glow(95,1280,120,'#5db9ef',.2);
+ ellipse(100,1285,118,83,'#263c64');ellipse(100,1278,105,72,'#3974a0');ellipse(100,1270,87,55,'#4e9cc0');
+ for(let i=0;i<12;i++){let x=rand(35,165),y=rand(1230,1320);ellipse(x,y,rand(5,17),2,'#a9e7ef');}
+}
+function drawCreature(c,time){
+ ctx.save();ctx.translate(c.x,c.y+Math.sin(time/240+c.phase)*3);
+ ellipse(0,9,17,6,'#211b35');
+ // round little dusk critter
+ ellipse(0,0,16,13,'#a995c5');ellipse(-10,-9,7,9,'#a995c5');ellipse(10,-9,7,9,'#a995c5');
+ ellipse(-5,-2,2,3,'#33263d');ellipse(5,-2,2,3,'#33263d');ellipse(0,5,3,2,'#e8a6bd');
+ ctx.restore();
+}
+function drawCollectibles(time){
+ mushrooms.forEach(m=>{
+  if(m.got)return;
+  let bob=Math.sin(time/260+m.phase)*3;
+  glow(m.x,m.y,25,'#d9a4ff',.27);
+  ellipse(m.x,m.y+8,5,3,'#f3d9c5');
+  ctx.fillStyle='#e5b6df';ctx.beginPath();ctx.ellipse(m.x,m.y+bob,10,7,0,Math.PI,Math.PI*2);ctx.fill();
+  ellipse(m.x-3,m.y-2+bob,2,2,'#fff0f4');
+ });
+}
+function drawPlayer(time){
+ const bob=player.moving?Math.sin(player.walk)*2:0;
+ ctx.save();ctx.translate(player.x,player.y+bob);
+ ellipse(0,18,19,7,'#21192f99');
+ // boots
+ ctx.fillStyle='#211d2b';ctx.beginPath();ctx.roundRect(-13,7,11,15,4);ctx.roundRect(3,7,11,15,4);ctx.fill();
+ // legs and skirt/shorts
+ ctx.fillStyle='#e5a9c4';ctx.fillRect(-8,1,5,9);ctx.fillRect(3,1,5,9);
+ ctx.fillStyle='#30263c';ctx.beginPath();ctx.moveTo(-13,-5);ctx.lineTo(13,-5);ctx.lineTo(11,8);ctx.lineTo(-11,8);ctx.closePath();ctx.fill();
+ // oversized dark jacket
+ ctx.fillStyle='#292337';ctx.beginPath();ctx.roundRect(-15,-27,30,31,9);ctx.fill();
+ ctx.strokeStyle='#78647e';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(0,-23);ctx.lineTo(0,1);ctx.stroke();
+ // little star on jacket
+ ctx.fillStyle='#f4c77f';drawStar(0,-14,4,2);
+ // neck and face
+ ctx.fillStyle='#eab7a9';ctx.fillRect(-5,-34,10,10);
+ ctx.fillStyle='#efc1b2';ctx.beginPath();ctx.ellipse(0,-43,17,19,0,0,Math.PI*2);ctx.fill();
+ // dark hair silhouette
+ ctx.fillStyle='#211a31';ctx.beginPath();ctx.arc(0,-48,19,Math.PI,Math.PI*2);ctx.fill();
+ ctx.beginPath();ctx.moveTo(-18,-49);ctx.quadraticCurveTo(-25,-24,-15,-20);ctx.quadraticCurveTo(-10,-26,-11,-37);ctx.lineTo(-7,-43);ctx.quadraticCurveTo(3,-39,13,-45);ctx.quadraticCurveTo(17,-35,18,-25);ctx.quadraticCurveTo(26,-39,18,-55);ctx.quadraticCurveTo(9,-72,-5,-66);ctx.quadraticCurveTo(-22,-65,-18,-49);ctx.fill();
+ // side-swept fringe
+ ctx.beginPath();ctx.moveTo(-17,-55);ctx.quadraticCurveTo(-6,-70,10,-60);ctx.quadraticCurveTo(4,-49,-9,-48);ctx.quadraticCurveTo(-14,-45,-17,-55);ctx.fill();
+ // face details
+ ellipse(-6,-42,2,3,'#2b2030');ellipse(6,-42,2,3,'#2b2030');
+ ellipse(-10,-35,3,2,'#e995a9');ellipse(10,-35,3,2,'#e995a9');
+ // gold star hair clip
+ drawStar(-12,-57,6,2.5);
+ ctx.restore();
+}
+function drawStar(x,y,r,inner){ctx.save();ctx.translate(x,y);ctx.fillStyle='#ffd58d';ctx.beginPath();for(let i=0;i<10;i++){let a=-Math.PI/2+i*Math.PI/5,rr=i%2?r*inner/r:r;ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);}ctx.closePath();ctx.fill();ctx.restore();}
+function drawGate(){
+ const x=1690,y=1190;
+ glow(x,y,150,'#bb78e5',.13);
+ ctx.strokeStyle='#392640';ctx.lineWidth=18;ctx.beginPath();ctx.moveTo(x-65,y+45);ctx.lineTo(x-65,y-50);ctx.quadraticCurveTo(x,y-155,x+65,y-50);ctx.lineTo(x+65,y+45);ctx.stroke();
+ ctx.strokeStyle='#a17aa9';ctx.lineWidth=5;ctx.stroke();
+ ctx.fillStyle='#f0c9ff';ctx.font='16px Georgia';ctx.textAlign='center';ctx.fillText('THE WHISPERING WOODS',x,y+78);
+}
+function update(dt){
+ let dx=0,dy=0;
+ if(keys.ArrowUp||keys.w)dy--;if(keys.ArrowDown||keys.s)dy++;
+ if(keys.ArrowLeft||keys.a)dx--;if(keys.ArrowRight||keys.d)dx++;
+ player.moving=!!(dx||dy);
+ if(player.moving){
+  const len=Math.hypot(dx,dy);dx/=len;dy/=len;
+  player.x+=dx*player.speed*dt;player.y+=dy*player.speed*dt;player.walk+=.18*dt;
+  player.dir=Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
+ }
+ player.x=clamp(player.x,25,world.w-25);player.y=clamp(player.y,25,world.h-25);
+ cam.x=clamp(player.x-W/2,0,world.w-W);cam.y=clamp(player.y-H/2,0,world.h-H);
+ mushrooms.forEach(m=>{if(!m.got&&Math.hypot(player.x-m.x,player.y-m.y)<27){m.got=true;score++;document.getElementById('score').textContent=score;show('You found a moon mushroom!');}});
+ critters.forEach(c=>{c.x+=Math.cos(c.d)*c.speed*dt;c.y+=Math.sin(c.d)*c.speed*dt;if(Math.random()<.012)c.d=rand(0,6.28);});
+ if(toastTimer>0){toastTimer-=dt*16.67;if(toastTimer<=0)hint.textContent='Follow the lanterns and see what you discover.';}
+}
+function show(t){hint.textContent=t;toastTimer=2100;}
+function interact(){
+ const gate=Math.hypot(player.x-1690,player.y-1190);
+ if(gate<150){show('The Whispering Woods are waiting. Something is moving between the trees...');return;}
+ if(Math.hypot(player.x-430,player.y-390)<125){show('The little shop is closed for the night.');return;}
+ show('The night is full of little secrets. Keep exploring!');
+}
+function render(time){
+ ctx.clearRect(0,0,W,H);ctx.save();ctx.translate(-cam.x,-cam.y);
+ drawGround();drawBridge();drawPond();drawFlowers();
+ // village buildings
+ drawMushroomHouse(425,425,1.02,'#b64ec0',true);
+ drawMushroomHouse(740,330,.92,'#8e52b4',false);
+ drawMushroomHouse(800,650,.72,'#c45b9c',false);
+ // shop sign
+ ctx.fillStyle='#67445f';ctx.fillRect(320,405,7,65);ctx.fillStyle='#f3c6a5';ctx.beginPath();ctx.roundRect(300,393,47,38,8);ctx.fill();ctx.fillStyle='#68435f';ctx.font='10px Georgia';ctx.textAlign='center';ctx.fillText('SHOP',323,416);
+ trees.forEach(drawTree);lanterns.forEach(l=>drawLantern(l,time));
+ for(let i=0;i<18;i++)drawBush(120+i*95,180+Math.sin(i)*28,.7);
+ drawGate();drawCollectibles(time);critters.forEach(c=>drawCreature(c,time));drawPlayer(time);
+ // firefly sparkles
+ for(let i=0;i<24;i++){let x=(i*173+time*.012)%world.w,y=(i*97+Math.sin(time/700+i)*35)%world.h;glow(x,y,13,'#f4c5ff',.13);ellipse(x,y,1.5,1.5,'#fff0d2');}
+ ctx.restore();
+ // subtle vignette
+ const g=ctx.createRadialGradient(W/2,H/2,150,W/2,H/2,650);g.addColorStop(0,'transparent');g.addColorStop(1,'#160f2680');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+}
+let last=0;
+function loop(t){let dt=Math.min((t-last)/16.67||1,2);last=t;update(dt);render(t);requestAnimationFrame(loop);}
+window.addEventListener('keydown',e=>{let k=e.key.length===1?e.key.toLowerCase():e.key;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();keys[k]=true;if(k==='e'||k==='Enter')interact();});
+window.addEventListener('keyup',e=>{let k=e.key.length===1?e.key.toLowerCase():e.key;keys[k]=false;});
+document.querySelectorAll('[data-key]').forEach(b=>{const k=b.dataset.key;b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true;});['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));});
+document.getElementById('interact').addEventListener('click',interact);
+window.addEventListener('blur',()=>Object.keys(keys).forEach(k=>keys[k]=false));
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
